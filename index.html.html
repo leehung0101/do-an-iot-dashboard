@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PTD Pro Dashboard - Linear Control</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #0f172a; --card: rgba(30, 41, 59, 0.8); --border: rgba(255,255,255,0.1);
+            --primary: #3b82f6; --success: #10b981; --warning: #f59e0b; --danger: #ef4444; --text: #f8fafc;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; color: var(--text); }
+        body { background: var(--bg); padding: 20px; display: flex; flex-direction: column; align-items: center; min-height: 100vh;}
+        
+        /* === STYLE CHO TRANG ĐĂNG NHẬP === */
+        .login-wrapper {
+            display: flex; justify-content: center; align-items: center; 
+            width: 100%; height: 80vh;
+        }
+        .login-box {
+            background: var(--card); border: 1px solid var(--border);
+            padding: 40px 30px; border-radius: 20px; width: 100%; max-width: 400px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.5); backdrop-filter: blur(10px);
+        }
+        .login-box h2 { text-align: center; color: var(--primary); margin-bottom: 25px; font-size: 24px;}
+        .input-group { margin-bottom: 20px; }
+        .input-group label { display: block; margin-bottom: 8px; font-size: 14px; color: #94a3b8;}
+        .input-group input { 
+            width: 100%; padding: 12px; border-radius: 8px; border: 1px solid var(--border);
+            background: rgba(0,0,0,0.3); color: white; font-size: 16px; outline: none;
+        }
+        .input-group input:focus { border-color: var(--primary); }
+        .error-msg { color: var(--danger); text-align: center; font-size: 14px; margin-bottom: 15px; display: none; font-weight: bold;}
+        .btn-login { width: 100%; padding: 12px; font-size: 16px; }
+
+        /* === STYLE CHO DASHBOARD (Đã có từ trước) === */
+        #mainDashboard { width: 100%; display: none; flex-direction: column; align-items: center; }
+        .header { width: 100%; max-width: 1000px; display: flex; justify-content: space-between; align-items: center; padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
+        .badge { padding: 6px 12px; border-radius: 20px; font-size: 13px; font-weight: bold; background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+        .badge.on { background: rgba(16, 185, 129, 0.2); color: var(--success); }
+
+        .dashboard { width: 100%; max-width: 1000px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        @media (max-width: 768px) { .dashboard { grid-template-columns: 1fr; } }
+        
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: 15px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        .card h3 { font-size: 16px; color: #94a3b8; text-transform: uppercase; margin-bottom: 15px; display: flex; justify-content: space-between;}
+        
+        .log-box { height: 250px; overflow-y: auto; background: #000; padding: 10px; border-radius: 8px; font-family: monospace; font-size: 13px; color: #a7f3d0; line-height: 1.5; }
+        .log-time { color: #93c5fd; }
+        .log-alert { color: #fca5a5; font-weight: bold;}
+
+        .controls { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); }
+        button { background: var(--primary); border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 120px; transition: 0.2s;}
+        button.auto { background: var(--success); }
+        button.manual { background: var(--warning); }
+        
+        .pwm-text { font-size: 32px; font-weight: bold; color: var(--warning); text-align: center; margin: 10px 0;}
+        input[type=range] { width: 100%; cursor: pointer; accent-color: var(--warning); }
+
+        .health-box { background: rgba(0,0,0,0.2); padding: 12px; border-radius: 10px; margin-top: 15px; border: 1px dashed var(--border);}
+        .health-row { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px;}
+        .health-row:last-child { margin-bottom: 0; }
+        .health-val { font-weight: bold; font-family: monospace; font-size: 14px;}
+    </style>
+</head>
+<body>
+
+    <div id="loginScreen" class="login-wrapper">
+        <div class="login-box">
+            <h2>🔐 ĐĂNG NHẬP HỆ THỐNG</h2>
+            <div class="input-group">
+                <label>Tài khoản</label>
+                <input type="text" id="username" placeholder="Nhập tài khoản..." autocomplete="off">
+            </div>
+            <div class="input-group">
+                <label>Mật khẩu</label>
+                <input type="password" id="password" placeholder="Nhập mật khẩu...">
+            </div>
+            <div id="loginError" class="error-msg">⚠️ Sai tài khoản hoặc mật khẩu!</div>
+            <button class="btn-login" onclick="checkLogin()">VÀO BẢNG ĐIỀU KHIỂN</button>
+        </div>
+    </div>
+
+    <div id="mainDashboard">
+        <div class="header">
+            <h2>🌐 Smart Control Center</h2>
+            <div id="status-badge" class="badge">Đang tải...</div>
+        </div>
+
+        <div class="dashboard">
+            <div class="card" style="grid-column: 1 / -1;">
+                <h3>Biểu đồ Cảm biến Quang & Trạng thái Tuyến tính <span id="clock">--:--:--</span></h3>
+                <div style="position: relative; height: 250px; width: 100%;"><canvas id="sensorChart"></canvas></div>
+            </div>
+
+            <div class="card">
+                <h3>Bảng Điều Khiển Lõi</h3>
+                <div class="controls">
+                    <span>Chế độ (Mode)</span>
+                    <button id="modeBtn" class="auto" onclick="toggleMode()">AUTO</button>
+                </div>
+                <div class="controls" style="border-bottom: none;">
+                    <span>Công tắc Relay (Bơm/Còi)</span>
+                    <button id="relayBtn" onclick="toggleRelay()" style="background:#475569;">OFF</button>
+                </div>
+                
+                <div class="health-box">
+                    <div class="health-row">
+                        <span style="color: #94a3b8;">📡 Tín hiệu WiFi (RSSI)</span>
+                        <span id="rssiVal" class="health-val" style="color: var(--text);">-- dBm</span>
+                    </div>
+                    <div class="health-row">
+                        <span style="color: #94a3b8;">⏱️ Thời gian chạy (Uptime)</span>
+                        <span id="uptimeVal" class="health-val" style="color: var(--primary);">0h 0m 0s</span>
+                    </div>
+                </div>
+
+                <div style="margin-top: 20px;">
+                    <h3 style="margin-bottom: 5px;">Công suất Tuyến tính LED</h3>
+                    <div class="pwm-text"><span id="pwmVal">0</span> <span style="font-size: 16px; color:#94a3b8">/ 255</span></div>
+                    <input type="range" id="pwmSlider" min="0" max="255" value="0" onchange="sendPWM(this.value)">
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Nhật ký Hoạt động (Event Log) <button onclick="document.getElementById('sysLog').innerHTML=''" style="width: auto; padding: 4px 8px; font-size: 11px; background:#475569;">Xóa</button></h3>
+                <div class="log-box" id="sysLog"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 1. Hàm Xử Lý Đăng Nhập
+        function checkLogin() {
+            const user = document.getElementById("username").value;
+            const pass = document.getElementById("password").value;
+            const errorMsg = document.getElementById("loginError");
+
+            if (user === "admin" && pass === "1234") {
+                // Đăng nhập đúng: Ẩn form Login, Hiện Dashboard
+                document.getElementById("loginScreen").style.display = "none";
+                document.getElementById("mainDashboard").style.display = "flex";
+                
+                // Khởi động kết nối MQTT và Biểu đồ
+                initSystem();
+            } else {
+                // Báo lỗi
+                errorMsg.style.display = "block";
+            }
+        }
+
+        // Bắt sự kiện nhấn phím "Enter" để đăng nhập cho mượt
+        document.getElementById('password').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') checkLogin();
+        });
+
+        // 2. Các biến toàn cục cho MQTT
+        let client;
+        let currentMode = "AUTO";
+        let currentRelay = "OFF";
+        let sensorChart;
+        let lastPirState = "NO";
+
+        // Hàm ghi Log
+        function addLog(message, isAlert = false) {
+            const logBox = document.getElementById('sysLog');
+            const timeStr = new Date().toLocaleTimeString('vi-VN');
+            const alertClass = isAlert ? 'log-alert' : '';
+            const newLog = `<div><span class="log-time">[${timeStr}]</span> <span class="${alertClass}">${message}</span></div>`;
+            logBox.innerHTML = newLog + logBox.innerHTML;
+        }
+
+        // 3. Hàm Khởi động toàn bộ Hệ thống (Chỉ chạy sau khi Login)
+        function initSystem() {
+            // Khởi tạo Biểu đồ Chart.js
+            const ctx = document.getElementById('sensorChart').getContext('2d');
+            sensorChart = new Chart(ctx, {
+                type: 'line',
+                data: { labels: [], datasets: [{ label: 'Ánh sáng môi trường (LDR)', borderColor: '#3b82f6', backgroundColor: 'rgba(59, 130, 246, 0.1)', data: [], fill: true, tension: 0.4 }] },
+                options: { responsive: true, maintainAspectRatio: false, scales: { x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.1)' } }, y: { max: 4095, min: 0, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.1)' } } }, plugins: { legend: { labels: { color: '#fff' } } } }
+            });
+
+            // Khởi tạo MQTT
+            client = new Paho.MQTT.Client("broker.hivemq.com", 8000, "WebUI-" + Math.random().toString(16).substr(2, 8));
+
+            client.onConnectionLost = () => {
+                const b = document.getElementById("status-badge");
+                b.innerText = "Mất kết nối!"; b.className = "badge";
+                addLog("Mất kết nối tới Server MQTT!", true);
+            };
+
+            client.onMessageArrived = (message) => {
+                if(message.destinationName === "doantotnghiep/hung/status/all") {
+                    let data = message.payloadString.split(",");
+                    let st = {};
+                    data.forEach(item => { let p = item.split(":"); if(p.length==2) st[p[0]] = p[1]; });
+
+                    if(st["Mode"]) {
+                        currentMode = st["Mode"];
+                        let btn = document.getElementById("modeBtn");
+                        btn.innerText = currentMode;
+                        btn.className = (currentMode === "AUTO") ? "auto" : "manual";
+                    }
+
+                    if(st["Relay"]) {
+                        currentRelay = st["Relay"];
+                        let btn = document.getElementById("relayBtn");
+                        btn.innerText = currentRelay;
+                        btn.style.background = (currentRelay === "ON") ? "#ef4444" : "#475569";
+                    }
+
+                    if(st["PWM"] && currentMode === "AUTO") {
+                        document.getElementById("pwmSlider").value = st["PWM"];
+                        document.getElementById("pwmVal").innerText = st["PWM"];
+                    }
+
+                    if(st["PIR"]) {
+                        if(st["PIR"] === "DETECT" && lastPirState === "NO") {
+                            addLog("CẢNH BÁO: Phát hiện chuyển động tại vùng quét!", true);
+                        }
+                        lastPirState = st["PIR"];
+                    }
+
+                    if(st["RSSI"]) {
+                        let rssi = parseInt(st["RSSI"]);
+                        let rElem = document.getElementById("rssiVal");
+                        rElem.innerText = rssi + " dBm";
+                        if(rssi >= -60) rElem.style.color = "#10b981"; 
+                        else if(rssi >= -80) rElem.style.color = "#f59e0b"; 
+                        else rElem.style.color = "#ef4444"; 
+                    }
+
+                    if(st["Uptime"]) {
+                        let totalSeconds = parseInt(st["Uptime"]);
+                        let h = Math.floor(totalSeconds / 3600);
+                        let m = Math.floor((totalSeconds % 3600) / 60);
+                        let s = totalSeconds % 60;
+                        document.getElementById("uptimeVal").innerText = `${h}h ${m}m ${s}s`;
+                    }
+
+                    if(st["VP"]) {
+                        let nowStr = new Date().toLocaleTimeString('vi-VN', {hour12:false});
+                        sensorChart.data.labels.push(nowStr);
+                        sensorChart.data.datasets[0].data.push(parseInt(st["VP"]));
+                        if(sensorChart.data.labels.length > 20) {
+                            sensorChart.data.labels.shift();
+                            sensorChart.data.datasets[0].data.shift();
+                        }
+                        sensorChart.update();
+                    }
+                }
+            };
+
+            addLog("Đang thiết lập kết nối mã hóa tới Broker...");
+            client.connect({
+                onSuccess: () => {
+                    const b = document.getElementById("status-badge");
+                    b.innerText = "Online MQTT"; b.className = "badge on";
+                    addLog("Khởi động hệ thống điều khiển thành công.");
+                    client.subscribe("doantotnghiep/hung/status/all");
+                }
+            });
+        }
+
+        // 4. Hàm Gửi lệnh
+        function sendMQTT(topic, payload) {
+            if(client && client.isConnected()) {
+                let msg = new Paho.MQTT.Message(payload.toString());
+                msg.destinationName = topic;
+                client.send(msg);
+                addLog(`Đã gửi lệnh: [${payload}] xuống mạch.`);
+            }
+        }
+        function toggleMode() { sendMQTT("doantotnghiep/hung/cmd/mode", (currentMode === "AUTO") ? "MANUAL" : "AUTO"); }
+        function toggleRelay() { sendMQTT("doantotnghiep/hung/cmd/relay", (currentRelay === "OFF") ? "ON" : "OFF"); }
+        function sendPWM(val) {
+            if(currentMode === "MANUAL") sendMQTT("doantotnghiep/hung/cmd/pwm", val);
+            else alert("Vui lòng chuyển chế độ MANUAL để điều khiển độ sáng!");
+        }
+
+        // Cập nhật đồng hồ hệ thống
+        setInterval(() => { document.getElementById("clock").innerText = new Date().toLocaleTimeString('vi-VN'); }, 1000);
+    </script>
+</body>
+</html>
